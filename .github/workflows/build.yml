@@ -1,0 +1,52 @@
+name: Build VST3
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v4
+
+      - name: Cache do JUCE
+        uses: actions/cache@v4
+        with:
+          path: vst3/deps
+          key: juce-${{ runner.os }}-${{ hashFiles('vst3/CMakeLists.txt') }}
+
+      - name: Configurar (CMake)
+        run: cmake -S vst3 -B vst3/build -A x64 -DFETCHCONTENT_BASE_DIR="${{ github.workspace }}/vst3/deps"
+
+      - name: Compilar (Release)
+        run: cmake --build vst3/build --config Release --parallel
+
+      - name: Empacotar o VST3
+        shell: pwsh
+        run: |
+          $vst = Get-ChildItem -Path vst3/build -Recurse -Directory -Filter "*.vst3" | Select-Object -First 1
+          if (-not $vst) { Write-Error "Nenhum .vst3 foi gerado"; exit 1 }
+          Write-Host "VST3 encontrado: $($vst.FullName)"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item -Recurse -Force $vst.FullName "dist/$($vst.Name)"
+          Compress-Archive -Path "dist/$($vst.Name)" -DestinationPath "MelodyGrabber-VST3-windows.zip" -Force
+
+      - name: Enviar o resultado (aba Actions > Artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: MelodyGrabber-VST3-windows
+          path: MelodyGrabber-VST3-windows.zip
+
+      - name: Publicar Release (só quando criar uma tag v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: MelodyGrabber-VST3-windows.zip
